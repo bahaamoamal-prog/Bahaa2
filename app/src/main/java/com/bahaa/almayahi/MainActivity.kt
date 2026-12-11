@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -244,8 +243,6 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
                             filePicker.launch(arrayOf("text/plain", "application/pdf"))
                         }
                     ) {
-                        Icon(Icons.Default.UploadFile, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
                         Text("استيراد PDF / TXT")
                     }
                 }
