@@ -9,23 +9,32 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -120,7 +129,8 @@ class LiteraryViewModel(application: Application) : AndroidViewModel(application
             val matchCategory = category == "الكل" || entry.category == category
             val matchQuery = query.isBlank() ||
                 entry.title.contains(query, ignoreCase = true) ||
-                entry.poet.contains(query, ignoreCase = true)
+                entry.poet.contains(query, ignoreCase = true) ||
+                entry.content.contains(query, ignoreCase = true)
             matchSection && matchCategory && matchQuery
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -148,31 +158,83 @@ class LiteraryViewModel(application: Application) : AndroidViewModel(application
     suspend fun extractTextFromFile(uri: Uri): Pair<String, String> = withContext(Dispatchers.IO) {
         val context = getApplication<Application>()
         val mime = context.contentResolver.getType(uri).orEmpty()
-        val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "ملف مستورد"
+        val rawName = uri.lastPathSegment
+            ?.substringAfterLast('/')
+            ?.substringAfterLast(':')
+            ?.substringBeforeLast('.')
+            ?.take(80)
+            ?: "موسوعة مستوردة"
+        val maxChars = 1_500_000
+        val text = StringBuilder()
 
-        val text = if (mime.contains("pdf") || uri.toString().lowercase().endsWith(".pdf")) {
+        if (mime.contains("pdf") || uri.toString().lowercase().endsWith(".pdf")) {
             PDFBoxResourceLoader.init(context)
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 PDDocument.load(stream).use { doc ->
-                    PDFTextStripper().getText(doc).trim()
+                    val stripper = PDFTextStripper()
+                    for (page in 1..doc.numberOfPages) {
+                        stripper.startPage = page
+                        stripper.endPage = page
+                        val pageText = stripper.getText(doc)
+                        if (pageText.isNotBlank()) {
+                            val remaining = maxChars - text.length
+                            if (pageText.length > remaining) {
+                                text.append(pageText.take(remaining.coerceAtLeast(0)))
+                                text.append("\n\n... [تم الاكتفاء بأول 1.5 مليون حرف لحماية ذاكرة الهاتف]")
+                                break
+                            }
+                            text.append(pageText).append('\n')
+                        }
+                    }
                 }
-            } ?: ""
+            }
         } else {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText().trim() }
-            } ?: ""
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8), 16384).use { reader ->
+                    val buffer = CharArray(8192)
+                    while (true) {
+                        val read = reader.read(buffer)
+                        if (read == -1) break
+                        val remaining = maxChars - text.length
+                        if (read > remaining) {
+                            text.append(buffer, 0, remaining.coerceAtLeast(0))
+                            text.append("\n\n... [تم الاكتفاء بأول 1.5 مليون حرف لحماية ذاكرة الهاتف]")
+                            break
+                        }
+                        text.append(buffer, 0, read)
+                    }
+                }
+            }
         }
-        rawName to text
+        rawName to text.toString().trim()
     }
 }
+
+private val AppColorScheme = lightColorScheme(
+    primary = Color(0xFF1B4332),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD8F3DC),
+    onPrimaryContainer = Color(0xFF081C15),
+    secondary = Color(0xFF8D5B4C),
+    onSecondary = Color.White,
+    background = Color(0xFFF7F5F0),
+    onBackground = Color(0xFF1C1B18),
+    surface = Color(0xFFFFFEFA),
+    onSurface = Color(0xFF1C1B18),
+    surfaceVariant = Color(0xFFECE7DD),
+    onSurfaceVariant = Color(0xFF49453E)
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                MaterialTheme {
-                    Surface(modifier = Modifier.fillMaxSize()) {
+                MaterialTheme(colorScheme = AppColorScheme) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
                         BahaaApp()
                     }
                 }
@@ -192,8 +254,9 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
     val currentCategory by vm.selectedCategory.collectAsState()
     val query by vm.searchQuery.collectAsState()
 
-    val categories = listOf("الكل", "عمودي", "شعبي", "فصيح", "رثاء", "غزل", "خواطر")
+    val categories = listOf("الكل", "عمودي", "شعبي", "فصيح", "رثاء", "غزل", "خواطر", "موسوعات")
 
+    var isImporting by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var selectedItemForRead by remember { mutableStateOf<LiteraryEntry?>(null) }
 
@@ -206,20 +269,33 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
+            isImporting = true
             scope.launch {
                 runCatching {
                     vm.extractTextFromFile(uri)
                 }.onSuccess { (fileTitle, extractedText) ->
+                    isImporting = false
                     if (extractedText.isBlank()) {
-                        Toast.makeText(context, "الملف فارغ أو لا يحتوي نصاً قابلاً للقراءة", Toast.LENGTH_LONG).show()
+                        Toast.makeText(
+                            context,
+                            "الملف فارغ أو PDF مصوّر بدون طبقة نصية",
+                            Toast.LENGTH_LONG
+                        ).show()
                     } else {
                         draftTitle = fileTitle
                         draftPoet = if (currentSection == SectionType.POEMS) "" else "بهاء المياحي"
+                        draftCategory = if (extractedText.length > 40_000) "موسوعات" else "عمودي"
                         draftContent = extractedText
                         showAddDialog = true
                     }
-                }.onFailure {
-                    Toast.makeText(context, "تعذر قراءة الملف: ${it.message}", Toast.LENGTH_LONG).show()
+                }.onFailure { error ->
+                    isImporting = false
+                    val message = if (error is OutOfMemoryError) {
+                        "حجم الملف كبير جداً على ذاكرة الهاتف؛ جرّب تقسيمه إلى أجزاء"
+                    } else {
+                        "تعذر قراءة الملف: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -227,33 +303,93 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
 
     Scaffold(
         topBar = {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "بهاء المياحي",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            filePicker.launch(arrayOf("text/plain", "application/pdf"))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoStories,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "بهاء المياحي",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (!isImporting) {
+                                filePicker.launch(arrayOf("text/plain", "application/pdf", "*/*"))
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Text("استيراد PDF / TXT")
+                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isImporting) "جاري القراءة..." else "استيراد ملف")
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(96.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.encyclopedia_banner),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(horizontal = 18.dp)
+                    ) {
+                        Text(
+                            text = "موسوعات",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "مكتبتك الأدبية في مكان واحد",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = { vm.searchQuery.value = it },
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    placeholder = { Text("ابحث باسم الشاعر أو عنوان القصيدة...") }
+                    placeholder = { Text("ابحث بالعنوان، الشاعر، أو كلمة داخل النص...") }
                 )
             }
         },
@@ -265,7 +401,10 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
                     draftCategory = "عمودي"
                     draftContent = ""
                     showAddDialog = true
-                }
+                },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = "إضافة")
             }
@@ -276,7 +415,11 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
                 .padding(innerPadding)
                 .fillMaxSize()
         ) {
-            TabRow(selectedTabIndex = currentSection.ordinal) {
+            TabRow(
+                selectedTabIndex = currentSection.ordinal,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.primary
+            ) {
                 SectionType.entries.forEach { section ->
                     Tab(
                         selected = currentSection == section,
@@ -299,9 +442,42 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
                 }
             }
 
-            if (entries.isEmpty()) {
+            if (isImporting) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("لا توجد نصوص هنا بعد. اضغط + للإضافة أو استورد ملف PDF / TXT.")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text("جاري استخراج النص بأمان من الملف...")
+                    }
+                }
+            } else if (entries.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "لا توجد نصوص في هذا القسم حالياً",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "اضغط «استيراد ملف» لرفع موسوعة أو نص TXT / PDF، أو اضغط + لإضافة نص يدوياً.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -312,7 +488,10 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { selectedItemForRead = item }
+                                .clickable { selectedItemForRead = item },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
