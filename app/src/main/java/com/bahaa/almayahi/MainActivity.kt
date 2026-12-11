@@ -44,6 +44,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.room.*
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
@@ -170,7 +171,10 @@ class LiteraryViewModel(application: Application) : AndroidViewModel(application
         if (mime.contains("pdf") || uri.toString().lowercase().endsWith(".pdf")) {
             PDFBoxResourceLoader.init(context)
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                PDDocument.load(stream).use { doc ->
+                PDDocument.load(
+                    stream,
+                    MemoryUsageSetting.setupMixed(16L * 1024 * 1024)
+                ).use { doc ->
                     val stripper = PDFTextStripper()
                     for (page in 1..doc.numberOfPages) {
                         stripper.startPage = page
@@ -264,6 +268,7 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
     var draftPoet by remember { mutableStateOf("") }
     var draftCategory by remember { mutableStateOf("عمودي") }
     var draftContent by remember { mutableStateOf("") }
+    var isDraftImported by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -286,6 +291,7 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
                         draftPoet = if (currentSection == SectionType.POEMS) "" else "بهاء المياحي"
                         draftCategory = if (extractedText.length > 40_000) "موسوعات" else "عمودي"
                         draftContent = extractedText
+                        isDraftImported = true
                         showAddDialog = true
                     }
                 }.onFailure { error ->
@@ -400,6 +406,7 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
                     draftPoet = if (currentSection == SectionType.POEMS) "" else "بهاء المياحي"
                     draftCategory = "عمودي"
                     draftContent = ""
+                    isDraftImported = false
                     showAddDialog = true
                 },
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -559,13 +566,31 @@ fun BahaaApp(vm: LiteraryViewModel = viewModel()) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = draftContent,
-                        onValueChange = { draftContent = it },
-                        label = { Text("النص الكامل") },
-                        minLines = 5,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (isDraftImported) {
+                        Text(
+                            text = "تم استخراج ${draftContent.length} حرفاً. سيُحفظ النص كاملاً محلياً."
+                        )
+                        if (draftContent.contains("تم الاكتفاء بأول 1.5 مليون حرف")) {
+                            Text(
+                                text = "الملف أكبر من الحد الآمن؛ سيُحفظ أول 1.5 مليون حرف فقط.",
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        Text(
+                            text = draftContent.take(4_000),
+                            maxLines = 12,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = draftContent,
+                            onValueChange = { draftContent = it },
+                            label = { Text("النص الكامل") },
+                            minLines = 5,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             },
             confirmButton = {
